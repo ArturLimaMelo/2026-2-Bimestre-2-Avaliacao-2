@@ -1,93 +1,109 @@
+#include <pthread.h>
+#include <semaphore.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
 
-// Compilar: g++ -std=c++20 -pthread 04_barbeiro_dorminhoco.cpp -o barbeiro
-#include <atomic>
-#include <chrono>
-#include <iostream>
-#include <mutex>
-#include <random>
-#include <semaphore>
-#include <thread>
-#include <vector>
-
-constexpr int N_CADEIRAS    = 3;
-constexpr int TOTAL_CLIENTES = 7;
+#define N_CADEIRAS     3
+#define TOTAL_CLIENTES 7
 
 int clientes_esperando = 0;
-std::mutex mtx;
-std::counting_semaphore<> sem_clientes(0);
-std::counting_semaphore<> sem_barbeiro(0);
+int encerrar = 0;                       // 1 = barbearia fechando
 
-std::atomic<bool> encerrar{false};
-std::mutex mtx_saida;
+pthread_mutex_t mtx       = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mtx_saida = PTHREAD_MUTEX_INITIALIZER;
+sem_t sem_clientes, sem_barbeiro;
 
-void log(const std::string& msg) {
-    std::lock_guard<std::mutex> lk(mtx_saida);
-    std::cout << msg << std::endl;
+void dormir_ms(int min_ms, int max_ms, unsigned* seed) {
+    int ms = min_ms + rand_r(seed) % (max_ms - min_ms + 1);
+    usleep(ms * 1000);
 }
 
-void dormir_aleatorio(int min_ms, int max_ms) {
-    thread_local std::mt19937 gen(std::random_device{}());
-    std::uniform_int_distribution<int> dist(min_ms, max_ms);
-    std::this_thread::sleep_for(std::chrono::milliseconds(dist(gen)));
-}
+void* cliente(void* arg) {
+    int id = (int)(intptr_t)arg;
+    unsigned seed = (unsigned)id * 23u + 9;
 
-void cliente(int id) {
-    {
-        std::lock_guard<std::mutex> lk(mtx);
-        if (clientes_esperando < N_CADEIRAS) {
-            ++clientes_esperando;
-            log("[Cliente " + std::to_string(id) + "] Sentou na espera. Esperando: " +
-                std::to_string(clientes_esperando) + "/" + std::to_string(N_CADEIRAS));
-            sem_clientes.release();      // avisa/acorda o barbeiro
-        } else {
-            log("[Cliente " + std::to_string(id) + "] Sala cheia. Foi embora!");
-            return;
-        }
+    pthread_mutex_lock(&mtx);
+    if (clientes_esperando < N_CADEIRAS) {
+        clientes_esperando++;
+        pthread_mutex_lock(&mtx_saida);
+        printf("[Cliente %d] Sentou na espera. Esperando: %d/%d\n",
+               id, clientes_esperando, N_CADEIRAS);
+        pthread_mutex_unlock(&mtx_saida);
+        sem_post(&sem_clientes);        // avisa/acorda o barbeiro
+        pthread_mutex_unlock(&mtx);
+    } else {
+        pthread_mutex_unlock(&mtx);
+        pthread_mutex_lock(&mtx_saida);
+        printf("[Cliente %d] Sala cheia. Foi embora!\n", id);
+        pthread_mutex_unlock(&mtx_saida);
+        return NULL;
     }
 
-    sem_barbeiro.acquire();              // espera ser chamado
+    sem_wait(&sem_barbeiro);            // espera ser chamado
 
-    log("[Cliente " + std::to_string(id) + "] Cabelo sendo cortado...");
-    dormir_aleatorio(1000, 2000);
-    log("[Cliente " + std::to_string(id) + "] Corte finalizado, saiu da barbearia.");
+    pthread_mutex_lock(&mtx_saida);
+    printf("[Cliente %d] Cabelo sendo cortado...\n", id);
+    pthread_mutex_unlock(&mtx_saida);
+    dormir_ms(1000, 2000, &seed);
+    pthread_mutex_lock(&mtx_saida);
+    printf("[Cliente %d] Corte finalizado, saiu da barbearia.\n", id);
+    pthread_mutex_unlock(&mtx_saida);
+    return NULL;
 }
 
-void barbeiro() {
-    while (true) {
-        sem_clientes.acquire();          // dorme se não há clientes
-        if (encerrar) break;             // acordado só para encerrar
+void* barbeiro(void*) {
+    unsigned seed = 42;
 
-        {
-            std::lock_guard<std::mutex> lk(mtx);
-            --clientes_esperando;
-            log("[Barbeiro] Chamou 1 cliente. Vagas livres: " +
-                std::to_string(N_CADEIRAS - clientes_esperando) + "/" +
-                std::to_string(N_CADEIRAS));
-            sem_barbeiro.release();      // chama o cliente
-        }
+    while (1) {
+        sem_wait(&sem_clientes);        // dorme se nao ha clientes
+        if (encerrar) break;            // acordado so para encerrar
 
-        log("[Barbeiro] Cortando cabelo...");
-        dormir_aleatorio(1200, 2200);
-        log("[Barbeiro] Terminou um corte.");
+        pthread_mutex_lock(&mtx);
+        clientes_esperando--;
+        pthread_mutex_lock(&mtx_saida);
+        printf("[Barbeiro] Chamou 1 cliente. Vagas livres: %d/%d\n",
+               N_CADEIRAS - clientes_esperando, N_CADEIRAS);
+        pthread_mutex_unlock(&mtx_saida);
+        sem_post(&sem_barbeiro);        // chama o cliente
+        pthread_mutex_unlock(&mtx);
+
+        pthread_mutex_lock(&mtx_saida);
+        printf("[Barbeiro] Cortando cabelo...\n");
+        pthread_mutex_unlock(&mtx_saida);
+        dormir_ms(1200, 2200, &seed);
+        pthread_mutex_lock(&mtx_saida);
+        printf("[Barbeiro] Terminou um corte.\n");
+        pthread_mutex_unlock(&mtx_saida);
     }
-    log("[Barbeiro] Fechando a barbearia.");
+    printf("[Barbeiro] Fechando a barbearia.\n");
+    return NULL;
 }
 
 int main() {
-    std::thread t_barbeiro(barbeiro);
+    pthread_t t_barbeiro, clientes[TOTAL_CLIENTES];
+    unsigned seed = 1;
 
-    std::vector<std::thread> clientes;
-    for (int i = 1; i <= TOTAL_CLIENTES; ++i) {
-        clientes.emplace_back(cliente, i);
-        dormir_aleatorio(200, 800);      // chegadas em intervalos variados
+    sem_init(&sem_clientes, 0, 0);
+    sem_init(&sem_barbeiro, 0, 0);
+
+    pthread_create(&t_barbeiro, NULL, barbeiro, NULL);
+
+    for (int i = 0; i < TOTAL_CLIENTES; i++) {
+        pthread_create(&clientes[i], NULL, cliente, (void*)(intptr_t)(i + 1));
+        dormir_ms(200, 800, &seed);     // chegadas em intervalos variados
     }
-    for (auto& t : clientes) t.join();
+    for (int i = 0; i < TOTAL_CLIENTES; i++)
+        pthread_join(clientes[i], NULL);
 
-    // Todos os clientes saíram: acorda o barbeiro para encerrar
-    encerrar = true;
-    sem_clientes.release();
-    t_barbeiro.join();
+    // Todos os clientes terminaram: acorda o barbeiro para encerrar
+    encerrar = 1;
+    sem_post(&sem_clientes);
+    pthread_join(t_barbeiro, NULL);
 
-    std::cout << "Simulacao encerrada." << std::endl;
+    sem_destroy(&sem_clientes);
+    sem_destroy(&sem_barbeiro);
+    printf("Simulacao encerrada.\n");
     return 0;
 }

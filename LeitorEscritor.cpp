@@ -1,77 +1,87 @@
+#include <pthread.h>
+#include <semaphore.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
 
-// Compilar: g++ -std=c++20 -pthread 03_leitores_escritores.cpp -o leitesc
-#include <chrono>
-#include <iostream>
-#include <random>
-#include <semaphore>
-#include <mutex>
-#include <thread>
-#include <vector>
+#define N_LEITORES   4
+#define N_ESCRITORES 2
+#define ACESSOS      4
 
-constexpr int N_LEITORES   = 4;
-constexpr int N_ESCRITORES = 2;
-constexpr int ACESSOS      = 4;
-
-std::binary_semaphore mutex_cont(1);
-std::binary_semaphore banco(1);
+pthread_mutex_t mutex_cont = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mtx_saida  = PTHREAD_MUTEX_INITIALIZER;
+sem_t banco;
 int n_leitores = 0;
+int dado_compartilhado = 0;
 
-int dado_compartilhado = 0;   // o "banco de dados"
-std::mutex mtx_saida;
-
-void log(const std::string& msg) {
-    std::lock_guard<std::mutex> lk(mtx_saida);
-    std::cout << msg << std::endl;
+void dormir_ms(int min_ms, int max_ms, unsigned* seed) {
+    int ms = min_ms + rand_r(seed) % (max_ms - min_ms + 1);
+    usleep(ms * 1000);
 }
 
-void dormir_aleatorio(int min_ms, int max_ms) {
-    thread_local std::mt19937 gen(std::random_device{}());
-    std::uniform_int_distribution<int> dist(min_ms, max_ms);
-    std::this_thread::sleep_for(std::chrono::milliseconds(dist(gen)));
-}
+void* leitor(void* arg) {
+    int id = (int)(intptr_t)arg;
+    unsigned seed = (unsigned)id * 13u + 7;
 
-void leitor(int id) {
-    for (int i = 0; i < ACESSOS; ++i) {
-        dormir_aleatorio(100, 500);
+    for (int i = 0; i < ACESSOS; i++) {
+        dormir_ms(100, 500, &seed);
 
         // --- entrada ---
-        mutex_cont.acquire();
-        if (++n_leitores == 1) banco.acquire();   // primeiro leitor bloqueia escritores
-        mutex_cont.release();
+        pthread_mutex_lock(&mutex_cont);
+        n_leitores++;
+        if (n_leitores == 1) sem_wait(&banco);   // 1o leitor bloqueia escritores
+        int ativos = n_leitores;
+        pthread_mutex_unlock(&mutex_cont);
 
         // --- leitura (concorrente com outros leitores) ---
-        log("[Leitor " + std::to_string(id) + "] Lendo valor = " +
-            std::to_string(dado_compartilhado) + " (leitores ativos: " +
-            std::to_string(n_leitores) + ")");
-        dormir_aleatorio(200, 500);
+        pthread_mutex_lock(&mtx_saida);
+        printf("[Leitor %d] Lendo valor = %d (leitores ativos: %d)\n",
+               id, dado_compartilhado, ativos);
+        pthread_mutex_unlock(&mtx_saida);
+        dormir_ms(200, 500, &seed);
 
-        // --- saída ---
-        mutex_cont.acquire();
-        if (--n_leitores == 0) banco.release();   // último leitor libera escritores
-        mutex_cont.release();
+        // --- saida ---
+        pthread_mutex_lock(&mutex_cont);
+        n_leitores--;
+        if (n_leitores == 0) sem_post(&banco);   // ultimo leitor libera escritores
+        pthread_mutex_unlock(&mutex_cont);
     }
-    log("[Leitor " + std::to_string(id) + "] Terminou.");
+    return NULL;
 }
 
-void escritor(int id) {
-    for (int i = 0; i < ACESSOS; ++i) {
-        dormir_aleatorio(300, 800);
+void* escritor(void* arg) {
+    int id = (int)(intptr_t)arg;
+    unsigned seed = (unsigned)id * 29u + 11;
 
-        banco.acquire();                          // acesso exclusivo
-        ++dado_compartilhado;
-        log("[Escritor " + std::to_string(id) + "] ESCREVEU valor = " +
-            std::to_string(dado_compartilhado));
-        dormir_aleatorio(300, 600);
-        banco.release();
+    for (int i = 0; i < ACESSOS; i++) {
+        dormir_ms(300, 800, &seed);
+
+        sem_wait(&banco);                        // acesso exclusivo
+        dado_compartilhado++;
+        pthread_mutex_lock(&mtx_saida);
+        printf("[Escritor %d] ESCREVEU valor = %d\n", id, dado_compartilhado);
+        pthread_mutex_unlock(&mtx_saida);
+        dormir_ms(300, 600, &seed);
+        sem_post(&banco);
     }
-    log("[Escritor " + std::to_string(id) + "] Terminou.");
+    return NULL;
 }
 
 int main() {
-    std::vector<std::thread> threads;
-    for (int i = 1; i <= N_LEITORES; ++i)   threads.emplace_back(leitor, i);
-    for (int i = 1; i <= N_ESCRITORES; ++i) threads.emplace_back(escritor, i);
-    for (auto& t : threads) t.join();
-    std::cout << "Simulacao encerrada. Valor final = " << dado_compartilhado << std::endl;
+    pthread_t l[N_LEITORES], e[N_ESCRITORES];
+
+    sem_init(&banco, 0, 1);
+
+    for (int i = 0; i < N_LEITORES; i++)
+        pthread_create(&l[i], NULL, leitor, (void*)(intptr_t)(i + 1));
+    for (int i = 0; i < N_ESCRITORES; i++)
+        pthread_create(&e[i], NULL, escritor, (void*)(intptr_t)(i + 1));
+
+    for (int i = 0; i < N_LEITORES; i++)   pthread_join(l[i], NULL);
+    for (int i = 0; i < N_ESCRITORES; i++) pthread_join(e[i], NULL);
+
+    sem_destroy(&banco);
+    printf("Simulacao encerrada. Valor final = %d\n", dado_compartilhado);
     return 0;
 }
