@@ -1,0 +1,16 @@
+services:
+  filosofos:
+    build: .
+    command: ./filosofos
+
+  produtor-consumidor:
+    build: .
+    command: ./produtor_consumidor
+
+  leitores-escritores:
+    build: .
+    command: ./leitores_escritores
+
+  barbeiro:
+    build: .
+    command: ./barbeiro

@@ -131,6 +131,12 @@ Se você ainda não tem intimidade com programação concorrente, foque nestes q
 
 Qual parte desse código você gostaria de destrinchar primeiro — como funciona o `with mutex:`, a troca entre `sem_clientes` e `sem_barbeiro`, ou como o Python lida com *threads*?
 
+# Execução
+docker compose build
+docker compose run --rm filosofos
+docker compose run --rm produtor-consumidor
+docker compose run --rm leitores-escritores
+docker compose run --rm barbeiro
 
 ---
 ## Equipes
