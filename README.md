@@ -1,6 +1,6 @@
 # Atividade 2.2 - Problema clássicos de concorrência
 
-[Vídeo](https://youtu.be/Zrua1Qvv0Nw?t=309)
+[Vídeo](https://www.youtube.com/watch?v=rNnXQdDBImk)
 
 ## Informações gerais
 
