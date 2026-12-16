@@ -1,5 +1,7 @@
 # Atividade 2.2 - Problema clássicos de concorrência
 
+[Vídeo](https://youtu.be/Zrua1Qvv0Nw?t=309)
+
 ## Informações gerais
 
 - **Público-alvo**: estudantes da disciplina de **Sistemas Operacionais** do curso de [TADS](https://diatinf.ifrn.edu.br/cursos/tecnologia-em-analise-e-desenvolvimento-de-sistemas/) na [DIATINF](https://diatinf.ifrn.edu.br/).
